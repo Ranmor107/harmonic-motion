@@ -1,3 +1,4 @@
+import { StageLight } from './StageLight'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { BufferGeometry, Color, Group, InstancedMesh, Object3D } from 'three'
@@ -77,7 +78,7 @@ export function EnsembleRenderer({ model, theme, effects, presentation, playback
       notes.current!.setColorAt(i, scratch.color)
       const age = time - note.startTime
       if (effects.hit.enabled && age >= 0 && age < effects.hit.lifetime && accentCount < 16) {
-        scratch.object.scale.setScalar(radius * (1.5 + age / effects.hit.lifetime * 2))
+        scratch.object.scale.setScalar(radius * (1.5 + (1 - (1 - age / effects.hit.lifetime) ** 3) * 2))
         scratch.object.updateMatrix()
         accents.current!.setMatrixAt(accentCount, scratch.object.matrix)
         scratch.color.set(lead ? theme.palette.chord : theme.palette.note).multiplyScalar((1 - age / effects.hit.lifetime) * focus)
@@ -143,7 +144,7 @@ export function EnsembleRenderer({ model, theme, effects, presentation, playback
       <lineBasicMaterial vertexColors transparent depthWrite={false} />
     </lineSegments>
     <instancedMesh ref={notes} args={[undefined, undefined, ENSEMBLE_BUDGET]} frustumCulled={false}>
-      <sphereGeometry args={[1, 12, 8]} /><meshBasicMaterial />
+      <StageLight />
     </instancedMesh>
     <instancedMesh ref={accents} args={[undefined, undefined, 16]} frustumCulled={false}>
       <ringGeometry args={[0.93, 1, 32]} /><meshBasicMaterial transparent opacity={0.7} depthWrite={false} />

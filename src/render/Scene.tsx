@@ -1,4 +1,4 @@
-import { Component, type ReactNode, useMemo } from 'react'
+import { Component, memo, type ReactNode, useMemo } from 'react'
 import { Canvas } from '@react-three/fiber'
 import { AdaptiveDpr } from '@react-three/drei'
 import type { WorldModel } from '../domain/world'
@@ -44,10 +44,10 @@ interface SceneProps {
   follow: boolean; onNavigate: () => void; focusTrackId?: string
 }
 
-export function Scene(props: SceneProps) {
+export const Scene = memo(function Scene(props: SceneProps) {
   const identity = renderIdentity(props.viewMode, props.preset.streamStyle, props.preset.inkMode, props.visibilityMode)
   return <SceneBoundary score={props.score} mode={identity.mode}><SceneContent {...props} /></SceneBoundary>
-}
+})
 
 function SceneContent({ score, world, plan, preset, playback, cameraController, viewMode, visibilityMode, fitRequest, follow, onNavigate, focusTrackId }: SceneProps) {
   const ink = viewMode === 'stream' && preset.streamStyle === 'ink'
@@ -62,7 +62,7 @@ function SceneContent({ score, world, plan, preset, playback, cameraController, 
   const environment = preset.environment
   const background = environment.type === 'solid' ? environment.color : environment.type === 'image'
     ? `${environment.color} url("${environment.source}") center / cover no-repeat`
-    : `linear-gradient(160deg, ${environment.top}, ${environment.bottom})`
+    : `radial-gradient(ellipse at 75% 42%, color-mix(in srgb, ${preset.theme.palette.chord} 5%, transparent), transparent 48%), radial-gradient(ellipse at 35% 65%, color-mix(in srgb, ${preset.theme.palette.note} 7%, transparent), transparent 54%), linear-gradient(165deg, ${environment.top}, ${environment.bottom})`
   const stage = viewMode === 'ensemble' ? ENSEMBLE_STAGE : RIBBON_STAGE
   const cameraConfig = useMemo(() => viewMode !== 'constellation'
     ? { ...preset.camera, direction: stage.direction, padding: 1.08 }

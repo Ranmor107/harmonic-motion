@@ -10,31 +10,31 @@ import { StaticCamera } from '../visual/camera/staticCamera'
 import { Icon } from './Icons'
 import { upperBound } from '../utils/math'
 import { branding } from '../branding/config'
-import type { StreamStyleId } from '../domain/visual'
+import { ScoreTimeline } from './ScoreTimeline'
+import { ScoreLibrary } from './ScoreLibrary'
+import { StagePicker } from './StagePicker'
 import { resolveStreamPreset } from '../visual/presets/inkStream'
-import { BUILTIN_SCORES, isBuiltinSessionId, loadBuiltinScores } from '../demo/library'
+import { isBuiltinSessionId, loadBuiltinScores } from '../demo/library'
+import { timeLabel } from './timeLabel'
 
-const timeLabel = (time: number) => `${String(Math.floor(time / 60)).padStart(2, '0')}:${String(Math.floor(time % 60)).padStart(2, '0')}`
 const pitchLabel = (midi: number) => `${['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'][midi % 12]}${Math.floor(midi / 12) - 1}`
 
-function StreamStyleButtons({ style, onSelect, mobile = false }: {
-  style: StreamStyleId; onSelect: (style: StreamStyleId) => void; mobile?: boolean
-}) {
-  return <div className={`stream-style ${mobile ? 'stream-style-mobile' : 'stream-style-desktop'}`}>
-    <span className="style-label">观看</span>
-    <div className="style-buttons" role="group" aria-label="Stream style">
-      {(['original', 'ink'] as const).map(id => <button key={id} aria-pressed={style === id} onClick={() => onSelect(id)}>{id === 'original' ? 'Original' : '水墨册页'}</button>)}
-    </div>
-  </div>
+function setEffectsEnabled(enabled: boolean) {
+  const { preset, setPreset } = useStudio.getState()
+  const { effects } = preset
+  setPreset({ ...preset, effects: {
+    ...effects, hit: { ...effects.hit, enabled },
+    trail: { ...effects.trail, enabled }, particles: { ...effects.particles, enabled },
+  } })
 }
 
 export function App({ persistenceEnabled = true }: { persistenceEnabled?: boolean }) {
   const {
     compiled, preset, viewMode, visibilityMode, streamStyleId, inkMode, sessions, activeSessionId,
-    addScores, restoreSessions, selectSession, removeSession, regenerate, setPreset, setViewMode, setVisibilityMode, setStreamStyleId, setInkMode,
+    addScores, restoreSessions, selectSession, removeSession, regenerate, setViewMode, setVisibilityMode, setStreamStyleId, setInkMode,
   } = useStudio()
   const { score, world, plan } = compiled
-  const builtin = BUILTIN_SCORES.find(entry => entry.id === activeSessionId)
+  const builtin = isBuiltinSessionId(activeSessionId)
   const [error, setError] = useState('')
   const [{ controller, audio }] = useState(() => {
     const clock = new PlaybackClock(0, audioNow)
@@ -63,7 +63,8 @@ export function App({ persistenceEnabled = true }: { persistenceEnabled?: boolea
   const restorePosition = useRef<number | null>(null)
   const lastSavedPosition = useRef(0)
   const [entered, setEntered] = useState(false)
-  const [guideOpen, setGuideOpen] = useState(true)
+  const [libraryOpen, setLibraryOpen] = useState(false)
+  const libraryTrigger = useRef<HTMLButtonElement>(null)
   const [fitRequest, setFitRequest] = useState(0)
   const [fullscreen, setFullscreen] = useState(false)
   const [followViews, setFollowViews] = useState({ constellation: false, stream: true, ensemble: false })
@@ -76,11 +77,10 @@ export function App({ persistenceEnabled = true }: { persistenceEnabled?: boolea
   const follow = followViews[viewMode]
   const effectivePreset = useMemo(() => resolveStreamPreset(preset, viewMode, streamStyleId, inkMode), [preset, viewMode, streamStyleId, inkMode])
   const ink = effectivePreset.streamStyle === 'ink'
-  const selectStreamStyle = (style: StreamStyleId) => {
-    if (style === 'ink') setViewMode('stream')
-    setStreamStyleId(style)
-  }
-  const setFollow = (value: boolean) => setFollowViews(current => ({ ...current, [viewMode]: value }))
+  const setFollow = useCallback((value: boolean) => {
+    setFollowViews(current => ({ ...current, [viewMode]: value }))
+  }, [viewMode])
+  const stopFollowing = useCallback(() => setFollow(false), [setFollow])
   const storageFailed = useCallback((cause?: unknown) => {
     setStorageReady(false)
     const message = `本机存储暂时不可用${cause instanceof Error ? `：${cause.message}` : '。'} 原保存数据已保留；本次改动仅在内存中。关闭其他占用此站点的窗口后，可刷新重试。`
@@ -128,13 +128,7 @@ export function App({ persistenceEnabled = true }: { persistenceEnabled?: boolea
         setStreamStyleId(preferences.streamStyleId ?? 'original')
         setInkMode(preferences.inkMode ?? 'drops')
         setVisibilityMode(preferences.visibilityMode)
-        const current = useStudio.getState().preset
-        setPreset({ ...current, effects: {
-          ...current.effects,
-          hit: { ...current.effects.hit, enabled: preferences.effectsEnabled },
-          trail: { ...current.effects.trail, enabled: preferences.effectsEnabled },
-          particles: { ...current.effects.particles, enabled: preferences.effectsEnabled },
-        } })
+        setEffectsEnabled(preferences.effectsEnabled)
         setVolume(preferences.volume)
         audio.setVolume(preferences.volume)
         setMuted(preferences.muted)
@@ -153,7 +147,7 @@ export function App({ persistenceEnabled = true }: { persistenceEnabled?: boolea
       setStorageReady(savedResult.status === 'fulfilled' && restored.rejected === 0)
     }).catch(() => { if (active) storageFailed() }).finally(() => { if (active) setReadReady(true) })
     return () => { active = false }
-  }, [persistenceEnabled, audio, restoreSessions, setPreset, setViewMode, setVisibilityMode, storageFailed, setStreamStyleId, setInkMode])
+  }, [persistenceEnabled, audio, restoreSessions, setViewMode, setVisibilityMode, storageFailed, setStreamStyleId, setInkMode])
 
   useEffect(() => {
     if (!readReady) return
@@ -166,9 +160,9 @@ export function App({ persistenceEnabled = true }: { persistenceEnabled?: boolea
         const position = restorePosition.current >= score.duration ? 0 : Math.max(0, restorePosition.current)
         controller.seek(position)
         restorePosition.current = null
-        snapshot.current = controller.clock.getState()
-        setPlayback(snapshot.current)
       }
+      snapshot.current = controller.clock.getState()
+      setPlayback(snapshot.current)
       setReady(true)
     }).catch(cause => { if (active) setLoadError(`声音加载失败：${cause instanceof Error ? cause.message : String(cause)}`) })
     return () => { active = false }
@@ -197,7 +191,11 @@ export function App({ persistenceEnabled = true }: { persistenceEnabled?: boolea
     let lastPaint = 0
     const tick = (timestamp: number) => {
       snapshot.current = controller.clock.getState()
-      if (timestamp - lastPaint > 32) { setPlayback(snapshot.current); lastPaint = timestamp }
+      if (timestamp - lastPaint > 32) {
+        const next = snapshot.current
+        setPlayback(prev => prev.time === next.time && prev.status === next.status && prev.duration === next.duration ? prev : next)
+        lastPaint = timestamp
+      }
       frame = requestAnimationFrame(tick)
     }
     frame = requestAnimationFrame(tick)
@@ -206,21 +204,19 @@ export function App({ persistenceEnabled = true }: { persistenceEnabled?: boolea
 
   useEffect(() => {
     if (!drawerOpen) return
+    drawerClose.current?.closest('aside')?.scrollTo(0, 0)
     drawerClose.current?.focus({ preventScroll: true })
     const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { setDrawerOpen(false); drawerTrigger.current?.focus() }
+      if (event.key === 'Escape') { event.preventDefault(); setDrawerOpen(false); (libraryOpen ? libraryTrigger : drawerTrigger).current?.focus() }
     }
     document.addEventListener('keydown', escape)
     return () => document.removeEventListener('keydown', escape)
-  }, [drawerOpen])
+  }, [drawerOpen, libraryOpen])
 
   useEffect(() => {
     const media = window.matchMedia('(prefers-reduced-motion: reduce)')
-    if (media.matches) {
-      const current = useStudio.getState().preset
-      setPreset({ ...current, effects: { ...current.effects, hit: { ...current.effects.hit, enabled: false }, trail: { ...current.effects.trail, enabled: false }, particles: { ...current.effects.particles, enabled: false } } })
-    }
-  }, [setPreset])
+    if (media.matches) setEffectsEnabled(false)
+  }, [])
 
   const stopForSwitch = () => {
     controller.stop()
@@ -280,7 +276,7 @@ export function App({ persistenceEnabled = true }: { persistenceEnabled?: boolea
   useEffect(() => {
     if (!ready) return
     const shortcut = (event: KeyboardEvent) => {
-      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing || busy || starting) return
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing || busy || starting) return
       if (event.key === 'Escape' && fullscreen) {
         event.preventDefault()
         void document.exitFullscreen()
@@ -325,13 +321,6 @@ export function App({ persistenceEnabled = true }: { persistenceEnabled?: boolea
     finally { setBusy(false) }
   }
 
-  const toggleEffects = () => {
-    const enabled = !preset.effects.hit.enabled
-    setPreset({ ...preset, effects: {
-      ...preset.effects, hit: { ...preset.effects.hit, enabled },
-      trail: { ...preset.effects.trail, enabled }, particles: { ...preset.effects.particles, enabled },
-    } })
-  }
   const toggleMute = () => {
     if (muted || volume === 0) {
       const restored = volume || DEFAULT_VOLUME
@@ -354,13 +343,19 @@ export function App({ persistenceEnabled = true }: { persistenceEnabled?: boolea
   const pitches = noteIds.map(id => noteById.get(id)).filter(note => note !== undefined)
   const sounding = pitches.filter(note => playback.time < note.startTime + note.duration)
   const playing = playback.status === 'playing'
-  const progress = score.duration ? playback.time / score.duration * 100 : 0
-  const tempos = score.metadata.tempoMap?.map(tempo => tempo.bpm) ?? (score.bpm ? [score.bpm] : [])
-  const tempoMin = tempos.length ? Math.round(Math.min(...tempos)) : undefined
-  const tempoMax = tempos.length ? Math.round(Math.max(...tempos)) : undefined
+  const tempo = useMemo(() => {
+    const values = score.metadata.tempoMap?.map(entry => Math.round(entry.bpm))
+    if (!values?.length) return score.bpm ? Math.round(score.bpm) : null
+    const low = Math.min(...values)
+    const high = Math.max(...values)
+    return low === high ? low : `${low}–${high}`
+  }, [score])
   const sessionIndex = sessions.findIndex(session => session.id === activeSessionId)
-  const firstVisit = !entered && activeSessionId === 'score-0'
-  const showGuide = entered && activeSessionId === 'score-0'
+  const firstVisit = !entered && !playing && playback.time === 0 && activeSessionId === 'score-0'
+  const togglePanel = (library: boolean) => {
+    setDrawerOpen(!drawerOpen || libraryOpen !== library)
+    setLibraryOpen(library)
+  }
   const effectivelyMuted = muted || volume === 0
 
   if (!ready) return <main className="studio restoring"><section>
@@ -380,37 +375,28 @@ export function App({ persistenceEnabled = true }: { persistenceEnabled?: boolea
         </svg>
         <span>{branding.name}</span>
       </a>
-      <span className="brand-descriptor">{ink ? 'HARMONIC MOTION / 纸上听音' : branding.descriptor}</span>
-      <StreamStyleButtons style={ink ? 'ink' : 'original'} onSelect={selectStreamStyle} />
-      <span className={`status ${playing ? 'is-playing' : ''}`}><i />{ink ? playing ? '演奏中' : playback.status === 'ended' ? '曲终' : playback.status === 'paused' ? '已暂停' : '静候起音' : playing ? 'Performing' : playback.status === 'ended' ? 'Complete' : playback.status === 'paused' ? 'Paused' : 'Ready'}</span>
-      <button ref={drawerTrigger} className="drawer-trigger" aria-controls="controls-drawer" aria-expanded={drawerOpen} onClick={() => setDrawerOpen(open => !open)}>{ink ? '曲库与设置' : 'Controls'} <span aria-hidden="true">☷</span></button>
+      <StagePicker viewMode={viewMode} ink={ink} onSelect={id => {
+        if (id === 'ink' || id === 'stream') {
+          setStreamStyleId(id === 'ink' ? 'ink' : 'original')
+          setViewMode('stream')
+        } else setViewMode(id)
+      }} />
+      <div className="panel-actions">
+        <button ref={libraryTrigger} aria-controls="controls-drawer" aria-expanded={drawerOpen && libraryOpen} onClick={() => togglePanel(true)}><Icon name="library" />曲库</button>
+        <button ref={drawerTrigger} aria-controls="controls-drawer" aria-expanded={drawerOpen && !libraryOpen} onClick={() => togglePanel(false)}><Icon name="settings" />设置</button>
+      </div>
     </header>
 
-    <section className={`world-stage ${firstVisit ? 'is-intro' : ''} ${showGuide ? 'has-guide' : ''}`} aria-label="Music world" tabIndex={0} onPointerDown={event => {
+    <section className="world-stage" aria-label="Music world" tabIndex={0} onPointerDown={event => {
       if (event.target instanceof Element && !event.target.closest('button, a, input, select, textarea')) event.currentTarget.focus({ preventScroll: true })
     }}>
-      <Scene score={score} world={world} plan={plan} preset={effectivePreset} playback={snapshot} cameraController={StaticCamera} viewMode={viewMode} visibilityMode={visibilityMode} focusTrackId={focusTrackId} fitRequest={fitRequest} follow={follow} onNavigate={() => setFollow(false)} />
+      <Scene score={score} world={world} plan={plan} preset={effectivePreset} playback={snapshot} cameraController={StaticCamera} viewMode={viewMode} visibilityMode={visibilityMode} focusTrackId={focusTrackId} fitRequest={fitRequest} follow={follow} onNavigate={stopFollowing} />
       <div className="score-card">
-        <p className="eyebrow">{ink ? '纸上听音' : 'Opus'} {String(sessionIndex + 1).padStart(2, '0')} / {builtin ? ink ? '内置经典' : 'Built-in classic' : score.metadata.source === 'demo' ? ink ? '原创小品' : 'Quick Study' : ink ? '本机乐谱' : 'Local score'}</p>
-        <h1>{score.metadata.title}</h1>
-        {ink && <p className="ink-work-caption">{score.tracks.filter(track => track.notes.length).length} 条轨道<span>·</span>{timeLabel(score.duration)}<span>·</span>{inkMode === 'drops' ? '一音落纸，余韵渐开' : '主脉行进，众声相和'}</p>}
-        <dl className="artwork-data">
-          <div><dt>Duration</dt><dd>{timeLabel(score.duration)}</dd></div>
-          <div><dt>Tracks</dt><dd>{score.tracks.length}</dd></div>
-          <div><dt>Notes</dt><dd>{score.notes.length}</dd></div>
-          <div><dt>Chords</dt><dd>{score.chords.length}</dd></div>
-          {tempoMin !== undefined && <div className="tempo"><dt>Tempo</dt><dd>{tempoMin === tempoMax ? tempoMin : `${tempoMin}–${tempoMax}`} <small>BPM</small></dd></div>}
-        </dl>
+        <p className="eyebrow"><i className={playing ? 'playing' : ''} />{playing ? '演奏中' : playback.status === 'ended' ? '曲终' : playback.status === 'paused' ? '已暂停' : '待播放'} · {builtin ? '内置经典' : score.metadata.source === 'demo' ? '原创小品' : '本机乐谱'} / {String(sessionIndex + 1).padStart(2, '0')}</p>
+        <h1 title={score.metadata.title}>{score.metadata.title}</h1>
+        <p className="details">{score.tracks.length} 轨 · {score.notes.length} 音符 · {score.chords.length} 和弦{tempo ? ` · ${tempo} BPM` : ''}</p>
       </div>
-      {!ink && (firstVisit ? <div className="first-experience">
-        <p className="eyebrow">Begin here · Quick Study</p>
-        <p className="first-experience-copy">Hear a melody gather bass and harmony as the music becomes a space.</p>
-        <button className="study-action" onClick={() => void togglePlayback()} disabled={busy || starting}><Icon name="play" />Listen to a study <span>~30 sec</span></button>
-        <button className="midi-action" onClick={() => input.current?.click()} disabled={busy}>Open my MIDI <span aria-hidden="true">↗</span></button>
-        <p className="first-experience-note">Processed on this device. Saved in this browser; no files are uploaded.</p>
-      </div> : showGuide ? <div className="reading-guide">
-        {guideOpen ? <><button className="guide-close" aria-label="Close visual guide" onClick={() => setGuideOpen(false)}>×</button><p className="eyebrow">What am I seeing?</p><p>{`Follow the warm ${focusTrack ? 'focused part' : 'lead'}. Cool strands show accompanying voices; notes brighten as they sound.`}</p></> : <button className="guide-reopen" onClick={() => setGuideOpen(true)}>What am I seeing? <span aria-hidden="true">↗</span></button>}
-      </div> : <blockquote className="score-quote"><p>“{branding.quote.text}”</p><cite><a href={branding.quote.source} target="_blank" rel="noreferrer">{branding.quote.author}</a></cite></blockquote>)}
+      <button className="expand" title={fullscreen ? '退出全屏' : '全屏观看 (F)'} aria-label="Fullscreen" aria-pressed={fullscreen} onClick={() => void toggleFullscreen()}><Icon name="fullscreen" /></button>
       {ink && <>
         <div className="ink-colophon" aria-hidden="true"><span>声<br />墨</span><p>音乐成迹 · 留白有声</p></div>
         {playback.time === 0 && <p className="ink-start">点击播放，让声音落在纸上。</p>}
@@ -424,79 +410,66 @@ export function App({ persistenceEnabled = true }: { persistenceEnabled?: boolea
         </div>
       </>}
       <div className="live-reading" aria-label="Current music">
-        <span className="eyebrow">{ink ? '此刻' : `${viewMode} / ${viewMode === 'stream' ? 'ribbon' : viewMode === 'ensemble' ? 'voices' : visibilityMode}`}</span>
-        {focusTrack && <span className="focus-reading" title={focusTrack.name}>Focus · {String(focusTrackIndex + 1).padStart(2, '0')} {focusTrack.name || `Track ${focusTrackIndex + 1}`}</span>}
+        {focusTrack && <span className="focus-reading" title={focusTrack.name}>主线 · {String(focusTrackIndex + 1).padStart(2, '0')} {focusTrack.name || `Track ${focusTrackIndex + 1}`}</span>}
         <span className={`pitch-reading ${sounding.length ? 'sounding' : ''}`}>{pitches.length ? pitches.map(note => pitchLabel(note.midi)).join(' · ') : '—'}</span>
-        {!ink && <div className="legend"><span><i className="lead-dot" />{focusTrack ? 'Focus' : 'Lead'}</span><span><i className="voice-dot" />Voices</span><span><i className="performer-dot" />{viewMode === 'ensemble' ? 'Harmony' : 'Performer'}</span></div>}
       </div>
-      {!ink && <span className="navigation-hint">Scroll to zoom · drag to explore</span>}
+      {!ink && <div className="legend">
+        <span><i />{viewMode === 'constellation' ? (focusTrack ? '主线与和弦' : '和弦与起音') : '主旋律'}</span>
+        <span><i />{viewMode === 'constellation' ? '音符' : '伴奏'}</span>
+        {viewMode !== 'ensemble' && <span><i />领奏</span>}
+      </div>}
+      {!ink && <span className="navigation-hint">{firstVisit ? '按空格试听，或导入自己的 MIDI' : '滚轮缩放 · 拖动探索'}</span>}
     </section>
 
     <aside id="controls-drawer" className={`controls-drawer ${drawerOpen ? 'is-open' : ''}`} aria-label="View and library" aria-hidden={!drawerOpen} inert={!drawerOpen}>
-      <div className="drawer-heading"><span>{ink ? '曲库与设置' : 'Score settings'}</span><button ref={drawerClose} aria-label="Close controls" onClick={() => { setDrawerOpen(false); drawerTrigger.current?.focus() }}>×</button></div>
-      <section className="control-section"><h2>{ink ? '观看空间' : 'View'}</h2><div className="segmented">
-        {(['constellation', 'stream', 'ensemble'] as const).map(mode => <button key={mode} aria-pressed={viewMode === mode} onClick={() => setViewMode(mode)}>{mode[0]!.toUpperCase() + mode.slice(1)}</button>)}
-      </div>
-      <p className="control-note">{ink ? '宣纸落墨与墨脉在同一首曲目中切换，进度保持不变。' : viewMode === 'constellation' ? 'See how notes and voices connect.' : viewMode === 'stream' ? 'Follow the music as it unfolds in time.' : 'See voices gather around the circular stage.'}</p>
-      <StreamStyleButtons mobile style={ink ? 'ink' : 'original'} onSelect={selectStreamStyle} />
-      </section>
-      <section className="control-section"><h2>{ink ? '主线' : 'Part focus'}</h2>
-        <label className="part-label" htmlFor="melody-track">{ink ? '想跟随哪个声部？' : 'Follow a MIDI track'}</label>
+      <div className="drawer-heading"><span>{libraryOpen ? '本机曲库' : '舞台设置'}</span><button ref={drawerClose} aria-label="Close controls" onClick={() => { setDrawerOpen(false); (libraryOpen ? libraryTrigger : drawerTrigger).current?.focus() }}>×</button></div>
+      {drawerOpen && (libraryOpen ? <ScoreLibrary sessions={sessions} activeSessionId={activeSessionId} busy={busy || starting}
+        recoveryWarning={recoveryWarning} onImport={() => input.current?.click()} onRemove={deleteScore}
+        onSelect={id => { switchScore(id); setDrawerOpen(false); libraryTrigger.current?.focus() }} /> : <>
+      <section className="control-section"><h2>主线</h2>
+        <label className="part-label" htmlFor="melody-track">想跟随哪个声部？</label>
         <select id="melody-track" className="part-select" value={focusTrackId ?? ''} onChange={event => setMelodyTracks(current => {
           const next = { ...current }
           if (event.target.value) next[activeSessionId] = event.target.value
           else delete next[activeSessionId]
           return next
         })}>
-          <option value="">{ink ? '自动选择主线' : 'Auto lead'}</option>
+          <option value="">自动选择主线</option>
           {score.tracks.map((track, index) => track.notes.length > 0 && <option key={track.id} value={track.id}>{String(index + 1).padStart(2, '0')} · {track.name || `Track ${index + 1}`}</option>)}
         </select>
-        <p className="control-note">{ink ? '所选轨道以浓墨呈现，其余声部仍然可见、可听。' : 'Follow one source track across views. Other tracks stay visible and audible.'}</p>
+        <p className="control-note">{ink ? '所选轨道以浓墨呈现，其余声部仍然可见、可听。' : '突出所选轨道，其余声部仍然可见、可听。'}</p>
       </section>
-      {!ink && <section className="control-section"><h2>Visibility</h2><div className="segmented">
-        {(['overview', 'focus', 'path'] as const).map(mode => <button key={mode} aria-pressed={visibilityMode === mode} onClick={() => setVisibilityMode(mode)} disabled={viewMode !== 'constellation'}>{mode === 'path' ? 'Current path' : mode[0]!.toUpperCase() + mode.slice(1)}</button>)}
-      </div>{viewMode === 'stream' && <p className="control-note">A moving window around the performance.</p>}</section>}
-      <section className="control-section"><h2>{ink ? '观看' : 'Camera'}</h2><div className="camera-actions">
-        {!ink && <><button onClick={fit}><Icon name="fit" />Fit {viewMode !== 'constellation' ? 'stage' : 'world'}</button>
-        <button onClick={() => { setFollow(false); setFitRequest(value => value + 1) }}>Reset</button></>}
-        <button onClick={() => void toggleFullscreen()} aria-pressed={fullscreen} aria-keyshortcuts="F"><Icon name="fullscreen" />{ink ? fullscreen ? '退出全屏' : '全屏观看' : fullscreen ? 'Exit full' : 'Fullscreen'}</button>
-      </div>{!ink && viewMode !== 'ensemble' && <button className="setting-toggle" onClick={() => { setFollow(!follow); if (!follow) setFitRequest(value => value + 1) }} aria-pressed={follow}>Follow performer <span>{follow ? 'On' : 'Off'}</span></button>}
-      <p className="control-note">{ink ? '空格 播放/暂停 · ←/→ 跳转 5 秒 · R 重听 10 秒 · F 全屏 · Esc 退出' : 'Stage shortcuts: Space play/pause · ←/→ 5s · R replay 10s · F fullscreen. Esc exits fullscreen.'}</p></section>
-      <section className="control-section"><h2>{ink ? '笔墨' : 'Visual'}</h2><button className="setting-toggle" onClick={toggleEffects} aria-pressed={preset.effects.hit.enabled}>{ink ? '墨晕与共鸣' : 'Performance effects'} <span>{preset.effects.hit.enabled ? ink ? '开' : 'On' : ink ? '关' : 'Off'}</span></button>{!ink && <button className="quiet-action" onClick={regenerate} disabled={busy}><Icon name="regenerate" />Regenerate constellation</button>}</section>
-      <section className="control-section"><h2>{ink ? '声音' : 'Sound'}</h2><label className="volume-label" htmlFor="master-volume">{ink ? '音量' : 'Volume'} <span>{Math.round(volume * 100)}%</span></label><input id="master-volume" className="volume-range" type="range" min="0" max="100" value={Math.round(volume * 100)} aria-valuetext={`${Math.round(volume * 100)} percent`} onChange={event => {
+      {viewMode === 'constellation' && <section className="control-section"><h2>显示范围</h2><div className="segmented">
+        {(['overview', 'focus', 'path'] as const).map(mode => <button key={mode} aria-pressed={visibilityMode === mode} onClick={() => setVisibilityMode(mode)}>{mode === 'path' ? '当前路径' : mode === 'focus' ? '聚焦' : '全景'}</button>)}
+      </div></section>}
+      <section className="control-section"><h2>观看</h2><div className="camera-actions">
+        {!ink && <><button onClick={fit}><Icon name="fit" />适应画面</button>
+        <button onClick={() => { setFollow(false); setFitRequest(value => value + 1) }}>重置</button></>}
+        <button onClick={() => void toggleFullscreen()} aria-pressed={fullscreen} aria-keyshortcuts="F"><Icon name="fullscreen" />{fullscreen ? '退出全屏' : '全屏观看'}</button>
+      </div>{!ink && viewMode !== 'ensemble' && <button className="setting-toggle" onClick={() => { setFollow(!follow); if (!follow) setFitRequest(value => value + 1) }} aria-pressed={follow}>跟随领奏 <span>{follow ? '开' : '关'}</span></button>}
+      <p className="control-note">空格 播放/暂停 · ←/→ 跳转 5 秒 · R 重听 10 秒 · F 全屏 · Esc 退出</p></section>
+      <section className="control-section"><h2>{ink ? '笔墨' : '视觉'}</h2><button className="setting-toggle" onClick={() => setEffectsEnabled(!preset.effects.hit.enabled)} aria-pressed={preset.effects.hit.enabled}>{ink ? '墨晕与共鸣' : '起音与拖尾'} <span>{preset.effects.hit.enabled ? '开' : '关'}</span></button>{viewMode === 'constellation' && <button className="quiet-action" onClick={regenerate} disabled={busy}><Icon name="regenerate" />重新生成星图</button>}</section>
+      <section className="control-section"><h2>声音</h2><label className="volume-label" htmlFor="master-volume">音量 <span>{Math.round(volume * 100)}%</span></label><input id="master-volume" className="volume-range" type="range" min="0" max="100" value={Math.round(volume * 100)} aria-valuetext={`${Math.round(volume * 100)} percent`} onChange={event => {
         const next = Number(event.target.value) / 100
         setVolume(next)
         audio.setVolume(next)
         if (muted) { setMuted(false); audio.setMuted(false) }
       }} /></section>
-      <section className="control-section library"><div className="library-heading"><h2>{ink ? '本机曲库' : 'Library'} <span>{sessions.length}</span></h2><button onClick={() => input.current?.click()} disabled={busy}>{ink ? '+ 添一曲' : '+ Add'}</button></div>
-        <p className="control-note" role={recoveryWarning ? 'status' : undefined}>{recoveryWarning || (ink ? '内置经典始终可用；导入曲保存在此浏览器，可移除本机副本。' : 'Built-in classics are always available · imported scores are saved in this browser')}</p>
-        {builtin && <p className="control-note">MIDI: <a href={builtin.sourceUrl} target="_blank" rel="noreferrer">{builtin.credit} / Mutopia</a> · <a href={builtin.license.url} target="_blank" rel="noreferrer">{builtin.license.label}</a></p>}
-        {recoveryWarning && <div className="camera-actions"><button onClick={() => window.location.reload()}>刷新重试恢复</button><button onClick={() => input.current?.click()} disabled={busy}>重新导入 MIDI</button></div>}
-        <ol>{sessions.map((session, index) => <li key={session.id} className={session.id === activeSessionId ? 'is-current' : ''}>
-          <button className="score-select" aria-current={session.id === activeSessionId ? 'true' : undefined} onClick={() => switchScore(session.id)} disabled={busy || starting} title={session.filename}><span className="score-number">{String(index + 1).padStart(2, '0')}</span><span className="score-name">{session.compiled.score.metadata.title}<small>{isBuiltinSessionId(session.id) && (ink ? '内置 · ' : 'Built-in · ')}{timeLabel(session.compiled.score.duration)} · {session.compiled.score.tracks.length} tracks</small></span></button>
-          <button className="score-remove" aria-label={`Remove ${session.compiled.score.metadata.title}`} onClick={() => deleteScore(session.id)} disabled={busy || starting || isBuiltinSessionId(session.id) || (sessions.length === 1 && session.id === 'score-0')}>×</button>
-        </li>)}</ol>
-      </section>
+      </>)}
     </aside>
 
     <footer className="transport">
       <div className="transport-primary">
+        <button className="track-step" aria-label="Previous score" disabled={sessionIndex <= 0 || busy || starting} onClick={() => switchScore(sessions[sessionIndex - 1]!.id)}><Icon name="previous" /></button>
         <button className="play-button" onClick={() => void togglePlayback()} disabled={busy || starting} aria-label={playing ? 'Pause' : 'Play'} aria-keyshortcuts="Space"><Icon name={playing ? 'pause' : 'play'} /></button>
-        <button className="track-step" aria-label="Previous score" disabled={sessionIndex <= 0 || busy || starting} onClick={() => switchScore(sessions[sessionIndex - 1]!.id)}>‹</button>
-        <button className="track-step" aria-label="Next score" disabled={sessionIndex >= sessions.length - 1 || busy || starting} onClick={() => switchScore(sessions[sessionIndex + 1]!.id)}>›</button>
+        <button className="track-step" aria-label="Next score" disabled={sessionIndex >= sessions.length - 1 || busy || starting} onClick={() => switchScore(sessions[sessionIndex + 1]!.id)}><Icon name="next" /></button>
         <span className="time current-time">{timeLabel(playback.time)}</span>
-        <div className="timeline-wrap">
-          <input className="timeline" type="range" aria-label="Song position" min={0} max={score.duration} step={0.001} value={playback.time} style={{ background: `linear-gradient(to right, var(--brass) ${progress}%, var(--line) ${progress}%)` }} onKeyDown={event => {
-            if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); if (!event.repeat) seekBy(event.key === 'ArrowLeft' ? -5 : 5) }
-          }} onChange={event => seekTo(Number(event.target.value))} aria-valuetext={`${playback.time.toFixed(2)} seconds of ${score.duration.toFixed(2)}`} />
-          <div className="timeline-ticks" aria-hidden="true">{[0, 0.25, 0.5, 0.75, 1].map(fraction => <span key={fraction} style={{ left: `${fraction * 100}%` }}>{timeLabel(fraction * score.duration)}</span>)}</div>
-        </div>
+        <ScoreTimeline score={score} time={playback.time} seekBy={seekBy} seekTo={seekTo} />
         <span className="time total-time">{timeLabel(score.duration)}</span>
-        <button className="replay-button" aria-label="Replay last 10 seconds" title="Replay last 10 seconds (R)" aria-keyshortcuts="R" onClick={replayRecent} disabled={busy || starting || score.duration === 0}><Icon name="replay" /></button>
-        <button className="restart-button" aria-label="Restart" onClick={() => { setError(''); void controller.restart().catch(() => setError('Audio could not start. Press Play to try again.')) }} disabled={busy || starting}><Icon name="restart" /></button>
+        <button className="replay-button" aria-label="Replay last 10 seconds" title="重听最近 10 秒 (R)" aria-keyshortcuts="R" onClick={replayRecent} disabled={busy || starting || score.duration === 0}><Icon name="replay" /></button>
+        <button className="restart-button" title="从头播放" aria-label="Restart" onClick={() => { setError(''); void controller.restart().catch(() => setError('Audio could not start. Press Play to try again.')) }} disabled={busy || starting}><Icon name="restart" /></button>
         <button className="mute-button" aria-label={effectivelyMuted ? 'Unmute audio' : 'Mute audio'} aria-pressed={effectivelyMuted} title={effectivelyMuted ? 'Unmute audio' : 'Mute audio'} onClick={toggleMute}><Icon name={effectivelyMuted ? 'muted' : 'volume'} /></button>
-        <button className="import-button" aria-label={ink ? '打开乐谱 MIDI' : 'Add MIDI'} onClick={() => input.current?.click()} disabled={busy}><Icon name="upload" /><span>{busy ? ink ? '读取中…' : 'Reading…' : ink ? '打开乐谱' : 'Add MIDI'}</span></button>
+        <button className="import-button" aria-label="导入 MIDI" onClick={() => input.current?.click()} disabled={busy}><Icon name="upload" /><span>{busy ? '读取中…' : '导入 MIDI'}</span></button>
         <input ref={input} type="file" multiple accept=".mid,.midi,audio/midi,audio/x-midi" hidden onChange={event => void onLoad(event)} />
       </div>
       {error && <div className="error-message" role="alert"><span>{error}</span><button onClick={() => setError('')} aria-label="Dismiss error">×</button></div>}

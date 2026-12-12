@@ -139,7 +139,7 @@ Ink 入口：[presets/inkStream.ts](../src/visual/presets/inkStream.ts) 的 `res
 
 Scene 保留原版 R3F Canvas/CameraRig；Ink 生效时隐藏并停止该 Canvas 的逐帧绘制，叠加独立 WebGL2 [InkStreamRenderer](../src/render/InkStreamRenderer.tsx)。后者读取相同 PlaybackSnapshot，用 [笔触 shader](../src/render/inkShaders.ts) 批量绘制湿边、墨芯和干湿余迹；模式切换复用画布，暂停不重复绘制相同帧，卸载释放自有 GPU 资源。Original 仍使用既有 [StreamRenderer](../src/render/StreamRenderer.tsx)。Ensemble 模型仅在 ensemble View 准备，Ink 模型仅在 Ink 生效时准备；energy 为占用秒桶的 Map。通用 musical 模型仍需供隐藏的 StreamRenderer 使用。纸面不消费 3D 镜头；本地 image 仍由原版背景容器解释。
 
-- **Primary paths / entry points**：[Scene.tsx](../src/render/Scene.tsx)、[WorldRenderer.tsx](../src/render/WorldRenderer.tsx)、[PerformerRenderer.tsx](../src/render/PerformerRenderer.tsx)、[TrajectoryRenderer.tsx](../src/render/TrajectoryRenderer.tsx)、[StreamRenderer.tsx](../src/render/StreamRenderer.tsx)、[EffectsRenderer.tsx](../src/render/EffectsRenderer.tsx)、[EnvironmentRenderer.tsx](../src/render/EnvironmentRenderer.tsx)、[CameraRig.tsx](../src/render/CameraRig.tsx)、[types.ts](../src/render/types.ts)。
+- **Primary paths / entry points**：[Scene.tsx](../src/render/Scene.tsx)、[共享光核](../src/render/StageLight.tsx)、[WorldRenderer.tsx](../src/render/WorldRenderer.tsx)、[PerformerRenderer.tsx](../src/render/PerformerRenderer.tsx)、[TrajectoryRenderer.tsx](../src/render/TrajectoryRenderer.tsx)、[StreamRenderer.tsx](../src/render/StreamRenderer.tsx)、[EffectsRenderer.tsx](../src/render/EffectsRenderer.tsx)、[EnvironmentRenderer.tsx](../src/render/EnvironmentRenderer.tsx)、[CameraRig.tsx](../src/render/CameraRig.tsx)、[types.ts](../src/render/types.ts)。
 - **Responsibility / owns**：R3F/Three 对象生命周期、由音乐数据推导的视觉状态、画面取景执行与错误降级。
 - **Consumes → produces**：world + plan + `PlaybackSnapshot` + preset + 独立传入的 CameraController → canvas/3D 场景；快照是 `RefObject<PlaybackState>`。
 - **Public contracts / symbols**：Scene props、各 renderer props、PlaybackSnapshot；通过纯 evaluator 获取位置与时间窗口。
@@ -171,7 +171,7 @@ Scene 保留原版 R3F Canvas/CameraRig；Ink 生效时隐藏并停止该 Canvas
 
 App 的水墨选择立即同步舞台与册页 UI；纸面下方提供宣纸落墨 / 墨脉，`inkMode` 作为可选本机偏好保存。没有水墨图像资源加载步骤；WebGL2 失败由 renderer 提示重试。布局在 [ink.css](../src/ui/ink.css)；原版窄屏入口在 View 下方，水墨窄屏仍保留页头切换。
 
-- **Primary paths / entry points**：[src/main.tsx](../src/main.tsx)、[App.tsx](../src/ui/App.tsx)、[styles.css](../src/ui/styles.css)、[Icons.tsx](../src/ui/Icons.tsx)；品牌配置 [branding/config.ts](../src/branding/config.ts)、品牌资产 [mark.svg](../public/mark.svg)，页面壳 [index.html](../index.html)。
+- **Primary paths / entry points**：[src/main.tsx](../src/main.tsx)、[App.tsx](../src/ui/App.tsx)、[舞台选择](../src/ui/StagePicker.tsx)、[曲库](../src/ui/ScoreLibrary.tsx)、[乐谱进度](../src/ui/ScoreTimeline.tsx)、[styles.css](../src/ui/styles.css)、[Icons.tsx](../src/ui/Icons.tsx)；品牌配置 [branding/config.ts](../src/branding/config.ts)、品牌资产 [mark.svg](../public/mark.svg)，页面壳 [index.html](../index.html)。
 - **Responsibility / owns**：用户输入、布局/文案、错误/忙碌状态、服务装配、播放快照桥接。
 - **Consumes → produces**：用户文件/按钮、本机保存记录、内置 MIDI、store、controller、Scene → DOM/UI 与用户命令；allSettled 并行读取保存状态和内置资源，两条链失败分别处理，完成后恢复曲库再加载当前曲目，恢复进度时保持暂停；rAF 读取时钟并写快照，约 32ms 更新文本状态。内置标识、署名/来源/许可链接及移除禁用由 manifest ID 派生。
 - **Public contracts / symbols**：`App`、`Icon`；内部 `onLoad`、`switchScore`、`deleteScore`、`togglePlayback`、`toggleEffects` 是主要定位符号。

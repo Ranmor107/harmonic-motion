@@ -1,3 +1,4 @@
+import { StageLight } from './StageLight'
 import { useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { BufferAttribute, BufferGeometry, Color, InstancedMesh, Object3D, Vector3 } from 'three'
@@ -49,8 +50,8 @@ export function WorldRenderer({ world, score, model, theme, playback, visibility
       scratch.object.updateMatrix()
       mesh.current!.setMatrixAt(slot, scratch.object.matrix)
       const opacity = (state === 'active' ? 1 : state === 'past' ? theme.nodeStyle.pastOpacity : theme.nodeStyle.upcomingOpacity) * display.opacity *
-        (visibilityMode === 'overview' && !local ? 0.3 : 1) * (focusTrackId && !focused ? 0.4 : 1)
-      scratch.color.set(node.kind === 'chord' || state === 'active' ? theme.palette.chord : theme.palette.note).multiplyScalar(opacity)
+        (visibilityMode === 'overview' && !local ? 0.52 : 1) * (focusTrackId && !focused ? 0.4 : 1)
+      scratch.color.set(node.kind === 'chord' || state === 'active' || (focusTrackId && focused) ? theme.palette.chord : theme.palette.note).multiplyScalar(opacity)
       mesh.current!.setColorAt(slot, scratch.color)
     })
     mesh.current.count = selected.length
@@ -91,7 +92,7 @@ export function WorldRenderer({ world, score, model, theme, playback, visibility
   })
   return <group>
     <instancedMesh ref={mesh} args={[undefined, undefined, Math.max(RENDER_BUDGET.overviewNear, presentation.visibility.focusMaxNodes, presentation.visibility.pathMaxNodes)]} frustumCulled={false}>
-      <sphereGeometry args={[1, 12, 8]} /><meshBasicMaterial />
+      <StageLight />
     </instancedMesh>
     <instancedMesh ref={members} args={[undefined, undefined, RENDER_BUDGET.chordMembers]} frustumCulled={false}>
       <sphereGeometry args={[1, 10, 6]} /><meshBasicMaterial color={theme.palette.chord} />

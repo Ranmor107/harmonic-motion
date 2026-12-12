@@ -1,3 +1,4 @@
+import { PerformerLight } from './StageLight'
 import { useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { Group, InstancedMesh, Object3D } from 'three'
@@ -29,21 +30,9 @@ export function PerformerRenderer({ performer, theme, effects, playback }: {
       trail.current.instanceMatrix.needsUpdate = true
     }
   })
-  const { performerStyle: style } = theme
   return <group>
     <group ref={body}>
-      <mesh scale={style.radius} renderOrder={10}>
-        {style.shape === 'octahedron' ? <octahedronGeometry /> : <sphereGeometry args={[1, 16, 12]} />}
-        <meshBasicMaterial color={theme.palette.performer} depthTest={false} depthWrite={false} />
-      </mesh>
-      <mesh scale={style.radius * style.haloScale}>
-        <sphereGeometry args={[1, 16, 12]} />
-        <meshBasicMaterial color={theme.palette.performer} transparent opacity={style.haloOpacity} depthWrite={false} />
-      </mesh>
-      <mesh scale={style.radius * style.haloScale * 1.55}>
-        <sphereGeometry args={[1, 16, 12]} />
-        <meshBasicMaterial color={theme.palette.performer} transparent opacity={style.haloOpacity * 0.34} depthWrite={false} />
-      </mesh>
+      <PerformerLight theme={theme} />
     </group>
     {effects.trail.enabled && <instancedMesh key={effects.trail.samples} ref={trail} args={[undefined, undefined, effects.trail.samples]} frustumCulled={false}>
       <sphereGeometry args={[1, 6, 4]} />

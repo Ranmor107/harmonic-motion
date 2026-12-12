@@ -1,3 +1,4 @@
+import { StageLight, PerformerLight } from './StageLight'
 import { useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { BufferAttribute, BufferGeometry, Color, DoubleSide, Group, InstancedMesh, Mesh, MeshBasicMaterial, Object3D } from 'three'
@@ -109,8 +110,8 @@ export function StreamRenderer({ model, theme, effects, presentation, playback, 
       if (point && hit.current.visible) {
         hit.current.position.set(point.position.x, point.position.y, point.position.z)
         hit.current.quaternion.copy(camera.quaternion)
-        hit.current.scale.setScalar(effects.hit.radius + age / effects.hit.lifetime * effects.hit.expansion)
-        ;(hit.current.material as MeshBasicMaterial).opacity = effects.hit.opacity * (1 - age / effects.hit.lifetime)
+        hit.current.scale.setScalar(effects.hit.radius + (1 - (1 - age / effects.hit.lifetime) ** 3) * effects.hit.expansion)
+        ;(hit.current.material as MeshBasicMaterial).opacity = effects.hit.opacity * (1 - age / effects.hit.lifetime) ** 2
       }
     }
     if (trail.current) {
@@ -125,7 +126,6 @@ export function StreamRenderer({ model, theme, effects, presentation, playback, 
       trail.current.instanceMatrix.needsUpdate = true
     }
   })
-  const style = theme.performerStyle
   return <group>
     <mesh frustumCulled={false}>
       <bufferGeometry ref={ribbon}><bufferAttribute attach="attributes-position" args={[ribbonVertices, 3]} /></bufferGeometry>
@@ -136,17 +136,10 @@ export function StreamRenderer({ model, theme, effects, presentation, playback, 
       <lineBasicMaterial vertexColors transparent opacity={0.95} depthWrite={false} />
     </lineSegments>
     <instancedMesh ref={notes} args={[undefined, undefined, presentation.stream.maxVisibleNotes]} frustumCulled={false}>
-      <sphereGeometry args={[1, 12, 8]} /><meshBasicMaterial />
+      <StageLight />
     </instancedMesh>
-    <group ref={performer}>
-      <mesh scale={style.radius * 1.32} renderOrder={10}>
-        {style.shape === 'octahedron' ? <octahedronGeometry /> : <sphereGeometry args={[1, 16, 12]} />}
-        <meshBasicMaterial color={theme.palette.performer} depthTest={false} depthWrite={false} />
-      </mesh>
-      <mesh scale={style.radius * style.haloScale * 1.3}>
-        <sphereGeometry args={[1, 18, 12]} />
-        <meshBasicMaterial color={theme.palette.performer} transparent opacity={style.haloOpacity} depthWrite={false} />
-      </mesh>
+    <group ref={performer} scale={1.32}>
+      <PerformerLight theme={theme} />
     </group>
     <mesh ref={hit}>
       <ringGeometry args={[0.94, 1, 40]} /><meshBasicMaterial color={theme.palette.chord} transparent depthWrite={false} />
